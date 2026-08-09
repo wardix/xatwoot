@@ -46,11 +46,15 @@ aiRoutes.post("/:id/auto-reply", async (c) => {
   const { evaluateLLMFunctionCall } = await import("@/lib/llmFunctionCalling.ts");
   const decision = await evaluateLLMFunctionCall(accountId, userMessage);
 
-  if (decision.type === "tool_call" && decision.tool_call) {
+  if (decision.type === "tool_call" && decision.tool_call && decision.tool) {
+    const { executeAIToolCall, summarizeActionOutcome } = await import("@/lib/actionDispatcher.ts");
+    const executionResult = await executeAIToolCall(decision.tool, decision.tool_call.arguments);
+    const summary = summarizeActionOutcome(decision.tool_call.tool_name, executionResult);
+
     const botMessage = await insertBotReply({
       accountId,
       conversationId,
-      body: `🤖 [AI Action Intercepted] Tool Call '${decision.tool_call.tool_name}' triggered with arguments: ${JSON.stringify(decision.tool_call.arguments)}`,
+      body: summary,
     });
 
     return c.json(
@@ -59,6 +63,8 @@ aiRoutes.post("/:id/auto-reply", async (c) => {
         type: "tool_call",
         tool_call: decision.tool_call,
         tool: decision.tool,
+        execution_result: executionResult,
+        ai_summary: summary,
       },
       201
     );
@@ -369,6 +375,33 @@ aiRoutes.delete("/tools/:id", async (c) => {
   const deleted = await deleteAITool(id, accountId);
   if (!deleted) return c.json({ error: "Tool not found" }, 404);
   return c.json({ success: true });
+});
+
+/**
+ * POST /api/v1/conversations/tools/:id/execute — Execute tool call action (VS-COPILOT-003)
+ */
+aiRoutes.post("/tools/:id/execute", async (c) => {
+  const accountId = c.get("accountId");
+  const id = Number(c.req.param("id"));
+
+  let body: any;
+  try { body = await c.req.json(); } catch { body = {}; }
+
+  const { getAITool } = await import("@/db/queries/aiToolQueries.ts");
+  const tool = await getAITool(id, accountId);
+  if (!tool) return c.json({ error: "Tool not found" }, 404);
+  if (!tool.enabled) return c.json({ error: "Tool is disabled" }, 400);
+
+  const { executeAIToolCall, summarizeActionOutcome } = await import("@/lib/actionDispatcher.ts");
+  const result = await executeAIToolCall(tool, body.arguments ?? body);
+  const summary = summarizeActionOutcome(tool.name, result);
+
+  return c.json({
+    tool_id: id,
+    tool_name: tool.name,
+    result,
+    summary,
+  }, 200);
 });
 
 export { aiRoutes };
