@@ -110,4 +110,159 @@ aiRoutes.delete("/knowledge-base/:id", async (c) => {
   return c.json({ status: "success" }, 200);
 });
 
+// ── VS-AI-003: Dialogflow Configuration ─────────────────────────
+
+/**
+ * GET /api/v1/conversations/dialogflow/configs — List Dialogflow configs for account
+ */
+aiRoutes.get("/dialogflow/configs", async (c) => {
+  const accountId = c.get("accountId");
+  const { listDialogflowConfigs } = await import("@/db/queries/dialogflowQueries.ts");
+  const configs = await listDialogflowConfigs(accountId);
+  // Mask credentials before returning
+  const safe = configs.map((cfg: any) => ({ ...cfg, credentials: { client_email: (cfg.credentials as any)?.client_email, masked: true } }));
+  return c.json({ configs: safe });
+});
+
+/**
+ * POST /api/v1/conversations/dialogflow/configs — Upsert Dialogflow config (upload service account key)
+ */
+aiRoutes.post("/dialogflow/configs", async (c) => {
+  const accountId = c.get("accountId");
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: "Invalid JSON body" }, 400); }
+
+  const { inbox_id, credentials, agent_type, cx_location, cx_agent_id, handoff_intent } = body;
+  if (!inbox_id || !credentials || !credentials.project_id || !credentials.private_key || !credentials.client_email) {
+    return c.json({ error: "inbox_id and valid service account credentials (project_id, private_key, client_email) are required" }, 400);
+  }
+
+  const { upsertDialogflowConfig } = await import("@/db/queries/dialogflowQueries.ts");
+  const config = await upsertDialogflowConfig({
+    account_id: accountId,
+    inbox_id: Number(inbox_id),
+    project_id: credentials.project_id,
+    credentials,
+    agent_type: agent_type ?? "es",
+    cx_location: cx_location ?? undefined,
+    cx_agent_id: cx_agent_id ?? undefined,
+    handoff_intent: handoff_intent ?? "handoff",
+  });
+
+  return c.json({ config: { ...config, credentials: { client_email: credentials.client_email, masked: true } } }, 201);
+});
+
+/**
+ * PATCH /api/v1/conversations/dialogflow/configs/:inbox_id/toggle — Enable/disable Dialogflow for inbox
+ */
+aiRoutes.patch("/dialogflow/configs/:inbox_id/toggle", async (c) => {
+  const accountId = c.get("accountId");
+  const inboxId = Number(c.req.param("inbox_id"));
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: "Invalid JSON body" }, 400); }
+
+  const { toggleDialogflowConfig } = await import("@/db/queries/dialogflowQueries.ts");
+  const config = await toggleDialogflowConfig(accountId, inboxId, Boolean(body.enabled));
+  if (!config) return c.json({ error: "Config not found" }, 404);
+  return c.json({ config: { ...config, credentials: undefined } });
+});
+
+/**
+ * DELETE /api/v1/conversations/dialogflow/configs/:inbox_id — Remove Dialogflow config
+ */
+aiRoutes.delete("/dialogflow/configs/:inbox_id", async (c) => {
+  const accountId = c.get("accountId");
+  const inboxId = Number(c.req.param("inbox_id"));
+  const { deleteDialogflowConfig } = await import("@/db/queries/dialogflowQueries.ts");
+  const deleted = await deleteDialogflowConfig(accountId, inboxId);
+  if (!deleted) return c.json({ error: "Config not found" }, 404);
+  return c.json({ success: true });
+});
+
+// ── VS-AI-003: Dialogflow Message Processing ─────────────────────
+
+/**
+ * POST /api/v1/conversations/:id/dialogflow-reply
+ *
+ * Routes an incoming message through Dialogflow.
+ * - If intent triggers handoff → stores bot message + auto-assigns to human agent
+ * - Otherwise → stores interactive bot response (buttons/cards/text)
+ */
+aiRoutes.post("/:id/dialogflow-reply", async (c) => {
+  const accountId = c.get("accountId");
+  const conversationId = Number(c.req.param("id"));
+  if (!conversationId) return c.json({ error: "Invalid conversation ID" }, 400);
+
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: "Invalid JSON body" }, 400); }
+
+  const userMessage: string = body.message ?? "";
+  const inboxId: number = Number(body.inbox_id ?? 0);
+  const sessionId = `conv-${conversationId}`;
+
+  if (!userMessage) return c.json({ error: "message is required" }, 400);
+  if (!inboxId) return c.json({ error: "inbox_id is required" }, 400);
+
+  // Load config
+  const { getDialogflowConfig } = await import("@/db/queries/dialogflowQueries.ts");
+  const config = await getDialogflowConfig(accountId, inboxId);
+  if (!config) return c.json({ error: "Dialogflow not configured for this inbox" }, 404);
+  if (!config.enabled) return c.json({ error: "Dialogflow is disabled for this inbox" }, 400);
+
+  // Call Dialogflow
+  const { detectIntent, buildInteractiveMessage } = await import("@/lib/dialogflow.ts");
+  let dfResult;
+  try {
+    dfResult = await detectIntent({
+      text: userMessage,
+      sessionId,
+      config: {
+        project_id: config.project_id,
+        agent_type: config.agent_type,
+        cx_location: config.cx_location,
+        cx_agent_id: config.cx_agent_id,
+        handoff_intent: config.handoff_intent,
+        credentials: config.credentials,
+      },
+    });
+  } catch (err: any) {
+    return c.json({ error: `Dialogflow error: ${err.message}` }, 502);
+  }
+
+  // Store bot response messages
+  const storedMessages = [];
+  for (const msg of dfResult.messages.length > 0 ? dfResult.messages : [{ text: dfResult.fulfillment_text }]) {
+    const { content_type, content_attributes, body: msgBody } = buildInteractiveMessage(msg as any);
+    if (!msgBody) continue;
+
+    const rows = await import("@/db/client.ts").then(({ default: db }) =>
+      db.unsafe(
+        `INSERT INTO messages
+           (conversation_id, account_id, sender_type, sender_id, body, message_type, content_type, content_attributes)
+         VALUES ($1, $2, 'bot', 0, $3, 'text', $4, $5::jsonb)
+         RETURNING *`,
+        [conversationId, accountId, msgBody, content_type, JSON.stringify(content_attributes)]
+      )
+    );
+    storedMessages.push(rows[0]);
+  }
+
+  // Handoff: transfer to human agent
+  let handoff_assigned = false;
+  if (dfResult.is_handoff) {
+    const { autoAssignConversation } = await import("@/db/queries/assignmentQueries.ts");
+    await autoAssignConversation(conversationId, accountId);
+    handoff_assigned = true;
+  }
+
+  return c.json({
+    intent: dfResult.intent,
+    confidence: dfResult.confidence,
+    is_handoff: dfResult.is_handoff,
+    handoff_assigned,
+    messages: storedMessages,
+  }, 201);
+});
+
 export { aiRoutes };
+
