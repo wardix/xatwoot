@@ -26,4 +26,34 @@ analyticsRoutes.get("/export/csv", async (c) => {
   return c.text(csv);
 });
 
+// GET /api/v1/analytics/trends — Conversation Volume Trends (date-range filtering)
+analyticsRoutes.get("/trends", async (c) => {
+  const accountId = c.get("accountId");
+  const startDate = c.req.query("start_date");
+  const endDate = c.req.query("end_date");
+  const { getConversationVolumeTrends } = await import("@/db/queries/analyticsQueries.ts");
+  const trends = await getConversationVolumeTrends(accountId, startDate, endDate);
+  return c.json({ trends });
+});
+
+// GET /api/v1/analytics/agents — Agent Response & Resolution Time Performance
+analyticsRoutes.get("/agents", async (c) => {
+  const accountId = c.get("accountId");
+  const startDate = c.req.query("start_date");
+  const endDate = c.req.query("end_date");
+  const { getAgentPerformanceMetrics } = await import("@/db/queries/analyticsQueries.ts");
+  const agents = await getAgentPerformanceMetrics(accountId, startDate, endDate);
+  return c.json({ agents });
+});
+
+// GET /api/v1/analytics/busy-hours — Busy Hours Heatmap Matrix
+analyticsRoutes.get("/busy-hours", async (c) => {
+  const accountId = c.get("accountId");
+  const startDate = c.req.query("start_date");
+  const endDate = c.req.query("end_date");
+  const { getBusyHoursHeatmap } = await import("@/db/queries/analyticsQueries.ts");
+  const heatmap = await getBusyHoursHeatmap(accountId, startDate, endDate);
+  return c.json({ heatmap });
+});
+
 export { analyticsRoutes };
