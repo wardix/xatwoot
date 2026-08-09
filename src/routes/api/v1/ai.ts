@@ -25,8 +25,10 @@ aiRoutes.post("/:id/suggest-reply", async (c) => {
 });
 
 /**
- * POST /api/v1/conversations/:id/auto-reply — VS-AI-002 (RAG-Enhanced Auto Reply)
- * Queries the Knowledge Base vector/text store to synthesize an accurate response based on company documentation.
+ * POST /api/v1/conversations/:id/auto-reply — VS-AI-002 & VS-COPILOT-002
+ * Evaluates message against LLM Function Tool Registry first.
+ * If tool call requested -> intercepts and returns tool_call decision.
+ * Otherwise -> queries RAG Knowledge Base.
  */
 aiRoutes.post("/:id/auto-reply", async (c) => {
   const accountId = c.get("accountId");
@@ -36,13 +38,37 @@ aiRoutes.post("/:id/auto-reply", async (c) => {
     return c.json({ error: "Invalid conversation ID" }, 400);
   }
 
-  const { searchRAGKnowledgeBase } = await import("@/db/queries/ragQueries.ts");
-
   // Fetch last message for context
   const suggestion = await generateAIReplySuggestion(conversationId, accountId);
-  const ragResult = await searchRAGKnowledgeBase(accountId, suggestion.suggestion);
+  const userMessage = suggestion.suggestion;
 
-  let replyText = suggestion.suggestion;
+  // 1. LLM Function Calling Tool Check (VS-COPILOT-002)
+  const { evaluateLLMFunctionCall } = await import("@/lib/llmFunctionCalling.ts");
+  const decision = await evaluateLLMFunctionCall(accountId, userMessage);
+
+  if (decision.type === "tool_call" && decision.tool_call) {
+    const botMessage = await insertBotReply({
+      accountId,
+      conversationId,
+      body: `🤖 [AI Action Intercepted] Tool Call '${decision.tool_call.tool_name}' triggered with arguments: ${JSON.stringify(decision.tool_call.arguments)}`,
+    });
+
+    return c.json(
+      {
+        ...botMessage,
+        type: "tool_call",
+        tool_call: decision.tool_call,
+        tool: decision.tool,
+      },
+      201
+    );
+  }
+
+  // 2. RAG Knowledge Base Fallback (VS-AI-002)
+  const { searchRAGKnowledgeBase } = await import("@/db/queries/ragQueries.ts");
+  const ragResult = await searchRAGKnowledgeBase(accountId, userMessage);
+
+  let replyText = userMessage;
   if (ragResult.matchingArticles.length > 0) {
     const topDoc = ragResult.matchingArticles[0];
     replyText = `Based on our documentation (${topDoc.title}):\n${topDoc.content.slice(0, 300)}...\n\nDoes this help resolve your question?`;
@@ -54,7 +80,7 @@ aiRoutes.post("/:id/auto-reply", async (c) => {
     body: replyText,
   });
 
-  return c.json({ ...botMessage, rag_sources: ragResult.matchingArticles.map((a) => a.title) }, 201);
+  return c.json({ ...botMessage, type: "text_response", rag_sources: ragResult.matchingArticles.map((a) => a.title) }, 201);
 });
 
 /**
