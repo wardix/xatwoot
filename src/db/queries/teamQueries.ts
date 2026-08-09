@@ -105,3 +105,86 @@ export async function listTeamMembers(team_id: number, account_id: number): Prom
   );
   return rows as TeamMembership[];
 }
+
+// VS-CORE-004: update team name / description / auto-assign flag
+export async function updateTeam(
+  id: number,
+  account_id: number,
+  updates: Partial<Pick<Team, "name" | "description" | "allow_auto_assign">>
+): Promise<Team | null> {
+  const fields: string[] = [];
+  const values: unknown[] = [];
+  let idx = 1;
+
+  if (updates.name !== undefined) { fields.push(`name = $${idx++}`); values.push(updates.name); }
+  if (updates.description !== undefined) { fields.push(`description = $${idx++}`); values.push(updates.description); }
+  if (updates.allow_auto_assign !== undefined) { fields.push(`allow_auto_assign = $${idx++}`); values.push(updates.allow_auto_assign); }
+  if (fields.length === 0) return findTeamById(id, account_id);
+
+  fields.push(`updated_at = NOW()`);
+  values.push(id, account_id);
+
+  const rows = await db.unsafe(
+    `UPDATE teams SET ${fields.join(", ")} WHERE id = $${idx++} AND account_id = $${idx} RETURNING *`,
+    values
+  );
+  return (rows[0] as Team) ?? null;
+}
+
+// VS-CORE-004: delete a team
+export async function deleteTeam(id: number, account_id: number): Promise<boolean> {
+  const rows = await db.unsafe(
+    `DELETE FROM teams WHERE id = $1 AND account_id = $2 RETURNING id`,
+    [id, account_id]
+  );
+  return rows.length > 0;
+}
+
+// VS-CORE-004: remove a member from a team
+export async function removeTeamMember(team_id: number, user_id: number, account_id: number): Promise<boolean> {
+  const rows = await db.unsafe(
+    `DELETE FROM team_memberships WHERE team_id = $1 AND user_id = $2 AND account_id = $3 RETURNING id`,
+    [team_id, user_id, account_id]
+  );
+  return rows.length > 0;
+}
+
+// VS-CORE-004: assign a conversation to a team
+export async function assignConversationToTeam(
+  conversation_id: number,
+  team_id: number | null,
+  account_id: number
+): Promise<boolean> {
+  const rows = await db.unsafe(
+    `UPDATE conversations SET team_id = $1, updated_at = NOW()
+     WHERE id = $2 AND account_id = $3 RETURNING id`,
+    [team_id, conversation_id, account_id]
+  );
+  return rows.length > 0;
+}
+
+// VS-CORE-004: list conversations for a specific team
+export async function listConversationsByTeam(
+  team_id: number,
+  account_id: number,
+  limit = 20,
+  offset = 0
+): Promise<{ data: any[]; total: number }> {
+  const [rows, countRows] = await Promise.all([
+    db.unsafe(
+      `SELECT c.*, t.name AS team_name, u.name AS assignee_name
+       FROM conversations c
+       LEFT JOIN teams t ON t.id = c.team_id
+       LEFT JOIN users u ON u.id = c.assignee_id
+       WHERE c.team_id = $1 AND c.account_id = $2
+       ORDER BY c.updated_at DESC LIMIT $3 OFFSET $4`,
+      [team_id, account_id, limit, offset]
+    ),
+    db.unsafe(
+      `SELECT COUNT(*)::int AS total FROM conversations WHERE team_id = $1 AND account_id = $2`,
+      [team_id, account_id]
+    ),
+  ]);
+  return { data: rows, total: (countRows[0] as { total: number }).total };
+}
+
