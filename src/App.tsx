@@ -27,6 +27,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 }
 
 import { HelpCenterPage } from "./pages/HelpCenterPage.tsx";
+import CampaignsPage from "./pages/CampaignsPage.tsx";
 
 export function App() {
   return (
@@ -35,6 +36,7 @@ export function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/helpcenter/:accountId?" element={<HelpCenterPage />} />
+          <Route path="/campaigns" element={<CampaignsPage />} />
 
           <Route
             path="/"

@@ -364,7 +364,44 @@ async function migrate() {
   // Add custom_attributes to contacts and conversations if missing
   await db.unsafe(`ALTER TABLE contacts ADD COLUMN IF NOT EXISTS custom_attributes JSONB DEFAULT '{}'`);
   await db.unsafe(`ALTER TABLE conversations ADD COLUMN IF NOT EXISTS custom_attributes JSONB DEFAULT '{}'`);
-  console.log("✅ custom_attributes columns ready");
+  // campaigns table — VS-CAMPAIGN-001
+  await db.unsafe(`
+    CREATE TABLE IF NOT EXISTS campaigns (
+      id BIGSERIAL PRIMARY KEY,
+      account_id BIGINT REFERENCES accounts(id) ON DELETE CASCADE,
+      name VARCHAR(255) NOT NULL,
+      message TEXT NOT NULL,
+      channel_type VARCHAR(50) DEFAULT 'web_widget' CHECK (channel_type IN ('web_widget', 'whatsapp', 'email')),
+      inbox_id BIGINT REFERENCES inboxes(id) ON DELETE SET NULL,
+      status VARCHAR(20) DEFAULT 'draft' CHECK (status IN ('draft', 'scheduled', 'running', 'completed', 'paused')),
+      scheduled_at TIMESTAMP,
+      created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    )
+  `);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_campaigns_account ON campaigns(account_id)`);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_campaigns_status ON campaigns(status)`);
+  console.log("✅ campaigns table ready");
+
+  // campaign_audiences table — VS-CAMPAIGN-001
+  await db.unsafe(`
+    CREATE TABLE IF NOT EXISTS campaign_audiences (
+      id BIGSERIAL PRIMARY KEY,
+      campaign_id BIGINT REFERENCES campaigns(id) ON DELETE CASCADE,
+      contact_id BIGINT REFERENCES contacts(id) ON DELETE CASCADE,
+      status VARCHAR(20) DEFAULT 'pending' CHECK (status IN ('pending', 'sent', 'delivered', 'read', 'failed')),
+      sent_at TIMESTAMP,
+      delivered_at TIMESTAMP,
+      read_at TIMESTAMP,
+      created_at TIMESTAMP DEFAULT NOW(),
+      UNIQUE(campaign_id, contact_id)
+    )
+  `);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_campaign_audiences_campaign ON campaign_audiences(campaign_id)`);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_campaign_audiences_contact ON campaign_audiences(contact_id)`);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_campaign_audiences_status ON campaign_audiences(status)`);
+  console.log("✅ campaign_audiences table ready");
 
   console.log("✅ All migrations completed");
   await db.end?.();
