@@ -28,6 +28,84 @@ webhookRoutes.get("/meta", (c) => {
   return c.json({ error: "Forbidden" }, 403);
 });
 
+// ── VS-WEBHOOK-002: Outbound Webhook Subscriptions Management ─────
+
+/**
+ * GET /api/v1/webhooks/subscriptions — List subscriptions for account
+ */
+webhookRoutes.get("/subscriptions", async (c) => {
+  const accountId = Number(c.req.query("account_id") ?? c.get("accountId" as any));
+  if (!accountId) return c.json({ error: "account_id required" }, 400);
+
+  const { listWebhookSubscriptions } = await import("@/db/queries/outboundWebhookQueries.ts");
+  const subscriptions = await listWebhookSubscriptions(accountId);
+  return c.json({ subscriptions });
+});
+
+/**
+ * POST /api/v1/webhooks/subscriptions — Create new subscription
+ */
+webhookRoutes.post("/subscriptions", async (c) => {
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: "Invalid JSON body" }, 400); }
+
+  const accountId = Number(body.account_id ?? c.get("accountId" as any));
+  const { url, subscriptions, secret_token, enabled } = body;
+
+  if (!accountId || !url || !Array.isArray(subscriptions) || subscriptions.length === 0) {
+    return c.json({ error: "account_id, url, and subscriptions (non-empty array) are required" }, 422);
+  }
+
+  const { createWebhookSubscription } = await import("@/db/queries/outboundWebhookQueries.ts");
+  const sub = await createWebhookSubscription({
+    account_id: accountId,
+    url,
+    subscriptions,
+    secret_token,
+    enabled,
+  });
+
+  return c.json({ subscription: sub }, 201);
+});
+
+/**
+ * PATCH /api/v1/webhooks/subscriptions/:id — Update subscription
+ */
+webhookRoutes.patch("/subscriptions/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: "Invalid JSON body" }, 400); }
+
+  const accountId = Number(body.account_id ?? c.get("accountId" as any));
+  if (!accountId) return c.json({ error: "account_id required" }, 400);
+
+  const { updateWebhookSubscription } = await import("@/db/queries/outboundWebhookQueries.ts");
+  const sub = await updateWebhookSubscription(id, accountId, {
+    url: body.url,
+    subscriptions: body.subscriptions,
+    secret_token: body.secret_token,
+    enabled: body.enabled,
+  });
+
+  if (!sub) return c.json({ error: "Subscription not found" }, 404);
+  return c.json({ subscription: sub });
+});
+
+/**
+ * DELETE /api/v1/webhooks/subscriptions/:id — Delete subscription
+ */
+webhookRoutes.delete("/subscriptions/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const accountId = Number(c.req.query("account_id") ?? c.get("accountId" as any));
+  if (!accountId) return c.json({ error: "account_id required" }, 400);
+
+  const { deleteWebhookSubscription } = await import("@/db/queries/outboundWebhookQueries.ts");
+  const deleted = await deleteWebhookSubscription(id, accountId);
+
+  if (!deleted) return c.json({ error: "Subscription not found" }, 404);
+  return c.json({ success: true });
+});
+
 /**
  * POST /api/v1/webhooks/:channel — Universal inbound webhook endpoint
  *
@@ -125,3 +203,4 @@ webhookRoutes.post("/:channel", async (c) => {
 });
 
 export { webhookRoutes };
+

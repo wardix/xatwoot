@@ -435,6 +435,22 @@ async function migrate() {
   await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_dialogflow_configs_inbox ON dialogflow_configs(inbox_id)`);
   console.log("✅ dialogflow_configs table ready");
 
+  // VS-WEBHOOK-002: webhook_subscriptions table
+  await db.unsafe(`
+    CREATE TABLE IF NOT EXISTS webhook_subscriptions (
+      id BIGSERIAL PRIMARY KEY,
+      account_id BIGINT REFERENCES accounts(id) ON DELETE CASCADE,
+      url TEXT NOT NULL,
+      subscriptions TEXT[] NOT NULL DEFAULT '{}',
+      secret_token VARCHAR(255),
+      enabled BOOLEAN DEFAULT true,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    )
+  `);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_webhook_subscriptions_account ON webhook_subscriptions(account_id)`);
+  console.log("✅ webhook_subscriptions table ready");
+
   console.log("✅ All migrations completed");
   await db.end?.();
 }
