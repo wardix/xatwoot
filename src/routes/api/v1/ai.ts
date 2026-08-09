@@ -264,5 +264,86 @@ aiRoutes.post("/:id/dialogflow-reply", async (c) => {
   }, 201);
 });
 
+// ── VS-COPILOT-001: AI Tool Registry Endpoints ────────────────────
+
+/**
+ * GET /api/v1/conversations/tools — List all registered AI tools for account
+ */
+aiRoutes.get("/tools", async (c) => {
+  const accountId = c.get("accountId");
+  const { listAITools } = await import("@/db/queries/aiToolQueries.ts");
+  const tools = await listAITools(accountId);
+  return c.json({ tools });
+});
+
+/**
+ * POST /api/v1/conversations/tools — Register a new AI tool
+ */
+aiRoutes.post("/tools", async (c) => {
+  const accountId = c.get("accountId");
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: "Invalid JSON body" }, 400); }
+
+  const { name, description, endpoint_url, method, headers, parameters_schema, enabled } = body;
+
+  if (!name || !description || !endpoint_url) {
+    return c.json({ error: "name, description, and endpoint_url are required" }, 422);
+  }
+
+  const { createAITool } = await import("@/db/queries/aiToolQueries.ts");
+  const tool = await createAITool({
+    account_id: accountId,
+    name,
+    description,
+    endpoint_url,
+    method,
+    headers,
+    parameters_schema: parameters_schema ?? {},
+    enabled,
+  });
+
+  return c.json({ tool }, 201);
+});
+
+/**
+ * GET /api/v1/conversations/tools/:id — Get single AI tool
+ */
+aiRoutes.get("/tools/:id", async (c) => {
+  const accountId = c.get("accountId");
+  const id = Number(c.req.param("id"));
+  const { getAITool } = await import("@/db/queries/aiToolQueries.ts");
+  const tool = await getAITool(id, accountId);
+  if (!tool) return c.json({ error: "Tool not found" }, 404);
+  return c.json({ tool });
+});
+
+/**
+ * PATCH /api/v1/conversations/tools/:id — Update AI tool definition or toggle
+ */
+aiRoutes.patch("/tools/:id", async (c) => {
+  const accountId = c.get("accountId");
+  const id = Number(c.req.param("id"));
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: "Invalid JSON body" }, 400); }
+
+  const { updateAITool } = await import("@/db/queries/aiToolQueries.ts");
+  const tool = await updateAITool(id, accountId, body);
+  if (!tool) return c.json({ error: "Tool not found" }, 404);
+  return c.json({ tool });
+});
+
+/**
+ * DELETE /api/v1/conversations/tools/:id — Delete AI tool definition
+ */
+aiRoutes.delete("/tools/:id", async (c) => {
+  const accountId = c.get("accountId");
+  const id = Number(c.req.param("id"));
+
+  const { deleteAITool } = await import("@/db/queries/aiToolQueries.ts");
+  const deleted = await deleteAITool(id, accountId);
+  if (!deleted) return c.json({ error: "Tool not found" }, 404);
+  return c.json({ success: true });
+});
+
 export { aiRoutes };
 
