@@ -268,6 +268,21 @@ export default function AICopilotToolsPage() {
 
               <div style={s.cardActions}>
                 <button
+                  id={`test-tool-${tool.id}`}
+                  style={{ ...s.smallBtn, color: "#a78bfa" }}
+                  onClick={async () => {
+                    const res = await fetch(`/api/v1/conversations/tools/${tool.id}/execute`, {
+                      method: "POST",
+                      headers: headers(),
+                      body: JSON.stringify({ arguments: { test: true } }),
+                    });
+                    const json = await res.json();
+                    alert(json.summary ?? "Test execution complete");
+                  }}
+                >
+                  ▶ Test Execution
+                </button>
+                <button
                   id={`toggle-tool-${tool.id}`}
                   style={{ ...s.smallBtn, color: tool.enabled ? "#f97316" : "#34d399" }}
                   onClick={() => handleToggle(tool)}
