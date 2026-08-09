@@ -495,6 +495,30 @@ async function migrate() {
   await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_ai_tools_account ON ai_tools(account_id)`);
   console.log("✅ ai_tools table ready");
 
+  // VS-COPILOT-004: requires_approval flag on ai_tools & ai_action_proposals table
+  await db.unsafe(`ALTER TABLE ai_tools ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN DEFAULT false`);
+  console.log("✅ ai_tools.requires_approval column ready");
+
+  await db.unsafe(`
+    CREATE TABLE IF NOT EXISTS ai_action_proposals (
+      id BIGSERIAL PRIMARY KEY,
+      account_id BIGINT REFERENCES accounts(id) ON DELETE CASCADE,
+      conversation_id BIGINT REFERENCES conversations(id) ON DELETE CASCADE,
+      tool_id BIGINT REFERENCES ai_tools(id) ON DELETE CASCADE,
+      tool_name VARCHAR(255) NOT NULL,
+      arguments JSONB NOT NULL DEFAULT '{}',
+      status VARCHAR(20) DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+      reviewed_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+      result JSONB,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    )
+  `);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_ai_action_proposals_account ON ai_action_proposals(account_id)`);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_ai_action_proposals_conversation ON ai_action_proposals(conversation_id)`);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_ai_action_proposals_status ON ai_action_proposals(status)`);
+  console.log("✅ ai_action_proposals table ready");
+
   console.log("✅ All migrations completed");
   await db.end?.();
 }

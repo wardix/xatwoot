@@ -47,6 +47,38 @@ aiRoutes.post("/:id/auto-reply", async (c) => {
   const decision = await evaluateLLMFunctionCall(accountId, userMessage);
 
   if (decision.type === "tool_call" && decision.tool_call && decision.tool) {
+    // VS-COPILOT-004: Human-in-the-Loop Approval Check
+    if (decision.tool.requires_approval) {
+      const { createActionProposal } = await import("@/db/queries/aiProposalQueries.ts");
+      const proposal = await createActionProposal({
+        account_id: accountId,
+        conversation_id: conversationId,
+        tool_id: Number(decision.tool.id),
+        tool_name: decision.tool.name,
+        arguments: decision.tool_call.arguments,
+      });
+
+      const proposalText = `⚠️ [AI Action Proposal] Tool '${decision.tool.name}' requires human approval before execution.\nArguments: ${JSON.stringify(decision.tool_call.arguments)}`;
+      const botMessage = await insertBotReply({
+        accountId,
+        conversationId,
+        body: proposalText,
+      });
+
+      return c.json(
+        {
+          ...botMessage,
+          type: "action_proposal",
+          requires_approval: true,
+          proposal,
+          tool_call: decision.tool_call,
+          tool: decision.tool,
+        },
+        201
+      );
+    }
+
+    // Auto-execute if requires_approval is false (VS-COPILOT-003)
     const { executeAIToolCall, summarizeActionOutcome } = await import("@/lib/actionDispatcher.ts");
     const executionResult = await executeAIToolCall(decision.tool, decision.tool_call.arguments);
     const summary = summarizeActionOutcome(decision.tool_call.tool_name, executionResult);
@@ -61,6 +93,7 @@ aiRoutes.post("/:id/auto-reply", async (c) => {
       {
         ...botMessage,
         type: "tool_call",
+        requires_approval: false,
         tool_call: decision.tool_call,
         tool: decision.tool,
         execution_result: executionResult,
@@ -402,6 +435,85 @@ aiRoutes.post("/tools/:id/execute", async (c) => {
     result,
     summary,
   }, 200);
+});
+
+// ── VS-COPILOT-004: Action Proposals Review Endpoints ─────────────
+
+/**
+ * GET /api/v1/conversations/:id/proposals — List action proposals for conversation
+ */
+aiRoutes.get("/:id/proposals", async (c) => {
+  const accountId = c.get("accountId");
+  const conversationId = Number(c.req.param("id"));
+  if (!conversationId) return c.json({ error: "Invalid conversation ID" }, 400);
+
+  const { listProposalsForConversation } = await import("@/db/queries/aiProposalQueries.ts");
+  const proposals = await listProposalsForConversation(conversationId, accountId);
+  return c.json({ proposals });
+});
+
+/**
+ * POST /api/v1/conversations/proposals/:proposal_id/review
+ * Approves or Rejects an AI action proposal.
+ * If approved -> resumes Action Dispatcher, executes tool call, posts bot response message to conversation.
+ * If rejected -> marks proposal as rejected.
+ */
+aiRoutes.post("/proposals/:proposal_id/review", async (c) => {
+  const accountId = c.get("accountId");
+  const userId = c.get("userId");
+  const proposalId = Number(c.req.param("proposal_id"));
+  if (!proposalId) return c.json({ error: "Invalid proposal ID" }, 400);
+
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: "Invalid JSON body" }, 400); }
+
+  const action: "approve" | "reject" = body.action;
+  if (action !== "approve" && action !== "reject") {
+    return c.json({ error: "action must be 'approve' or 'reject'" }, 422);
+  }
+
+  const { getActionProposal, updateProposalStatus } = await import("@/db/queries/aiProposalQueries.ts");
+  const proposal = await getActionProposal(proposalId, accountId);
+  if (!proposal) return c.json({ error: "Proposal not found" }, 404);
+  if (proposal.status !== "pending") return c.json({ error: `Proposal already ${proposal.status}` }, 400);
+
+  if (action === "reject") {
+    const updated = await updateProposalStatus(proposalId, accountId, "rejected", userId);
+    return c.json({ proposal: updated, message: "Proposal rejected" }, 200);
+  }
+
+  // Approved: resume Action Dispatcher & execute tool call
+  const { getAITool } = await import("@/db/queries/aiToolQueries.ts");
+  const tool = await getAITool(proposal.tool_id, accountId);
+  if (!tool) return c.json({ error: "Associated tool definition not found" }, 404);
+
+  const { executeAIToolCall, summarizeActionOutcome } = await import("@/lib/actionDispatcher.ts");
+  const executionResult = await executeAIToolCall(tool, proposal.arguments);
+  const summary = summarizeActionOutcome(tool.name, executionResult);
+
+  const updatedProposal = await updateProposalStatus(
+    proposalId,
+    accountId,
+    "approved",
+    userId,
+    executionResult as any
+  );
+
+  // Post execution outcome to conversation
+  await insertBotReply({
+    accountId,
+    conversationId: proposal.conversation_id,
+    body: `✅ [Human Agent Approved Action] ${summary}`,
+  });
+
+  return c.json(
+    {
+      proposal: updatedProposal,
+      execution_result: executionResult,
+      ai_summary: summary,
+    },
+    200
+  );
 });
 
 export { aiRoutes };

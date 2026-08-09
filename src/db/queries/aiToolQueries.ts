@@ -12,6 +12,7 @@ export interface AITool {
   headers: Record<string, string>;
   parameters_schema: Record<string, unknown>;
   enabled: boolean;
+  requires_approval: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -25,10 +26,11 @@ export async function createAITool(data: {
   headers?: Record<string, string>;
   parameters_schema: Record<string, unknown>;
   enabled?: boolean;
+  requires_approval?: boolean;
 }): Promise<AITool> {
   const rows = await db.unsafe(
-    `INSERT INTO ai_tools (account_id, name, description, endpoint_url, method, headers, parameters_schema, enabled)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8)
+    `INSERT INTO ai_tools (account_id, name, description, endpoint_url, method, headers, parameters_schema, enabled, requires_approval)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9)
      RETURNING *`,
     [
       data.account_id,
@@ -39,6 +41,7 @@ export async function createAITool(data: {
       JSON.stringify(data.headers ?? {}),
       JSON.stringify(data.parameters_schema ?? {}),
       data.enabled ?? true,
+      data.requires_approval ?? false,
     ]
   );
   return rows[0] as AITool;
@@ -71,7 +74,7 @@ export async function getAIToolByName(name: string, account_id: number): Promise
 export async function updateAITool(
   id: number,
   account_id: number,
-  updates: Partial<Pick<AITool, "name" | "description" | "endpoint_url" | "method" | "headers" | "parameters_schema" | "enabled">>
+  updates: Partial<Pick<AITool, "name" | "description" | "endpoint_url" | "method" | "headers" | "parameters_schema" | "enabled" | "requires_approval">>
 ): Promise<AITool | null> {
   const fields: string[] = [];
   const values: unknown[] = [];
@@ -84,6 +87,7 @@ export async function updateAITool(
   if (updates.headers !== undefined) { fields.push(`headers = $${idx++}::jsonb`); values.push(JSON.stringify(updates.headers)); }
   if (updates.parameters_schema !== undefined) { fields.push(`parameters_schema = $${idx++}::jsonb`); values.push(JSON.stringify(updates.parameters_schema)); }
   if (updates.enabled !== undefined) { fields.push(`enabled = $${idx++}`); values.push(updates.enabled); }
+  if (updates.requires_approval !== undefined) { fields.push(`requires_approval = $${idx++}`); values.push(updates.requires_approval); }
 
   if (fields.length === 0) return getAITool(id, account_id);
 
