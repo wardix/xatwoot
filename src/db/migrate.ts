@@ -451,6 +451,30 @@ async function migrate() {
   await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_webhook_subscriptions_account ON webhook_subscriptions(account_id)`);
   console.log("✅ webhook_subscriptions table ready");
 
+  // VS-VOICE-001: voice_call_logs table
+  await db.unsafe(`
+    CREATE TABLE IF NOT EXISTS voice_call_logs (
+      id BIGSERIAL PRIMARY KEY,
+      account_id BIGINT REFERENCES accounts(id) ON DELETE CASCADE,
+      conversation_id BIGINT REFERENCES conversations(id) ON DELETE SET NULL,
+      contact_id BIGINT REFERENCES contacts(id) ON DELETE CASCADE,
+      agent_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+      call_sid VARCHAR(255) UNIQUE,
+      direction VARCHAR(10) CHECK (direction IN ('inbound', 'outbound')),
+      status VARCHAR(20) DEFAULT 'initiated' CHECK (status IN ('initiated', 'ringing', 'in-progress', 'completed', 'failed', 'busy', 'no-answer', 'canceled')),
+      to_number VARCHAR(50),
+      from_number VARCHAR(50),
+      duration_seconds INT DEFAULT 0,
+      recording_url TEXT,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    )
+  `);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_voice_call_logs_account ON voice_call_logs(account_id)`);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_voice_call_logs_conversation ON voice_call_logs(conversation_id)`);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_voice_call_logs_call_sid ON voice_call_logs(call_sid)`);
+  console.log("✅ voice_call_logs table ready");
+
   console.log("✅ All migrations completed");
   await db.end?.();
 }
