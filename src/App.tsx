@@ -30,6 +30,7 @@ import { HelpCenterPage } from "./pages/HelpCenterPage.tsx";
 import CampaignsPage from "./pages/CampaignsPage.tsx";
 import TeamsSettingsPage from "./pages/TeamsSettingsPage.tsx";
 import DialogflowSettingsPage from "./pages/DialogflowSettingsPage.tsx";
+import WebhookSubscriptionsPage from "./pages/WebhookSubscriptionsPage.tsx";
 
 export function App() {
   return (
@@ -41,6 +42,7 @@ export function App() {
           <Route path="/campaigns" element={<CampaignsPage />} />
           <Route path="/settings/teams" element={<TeamsSettingsPage />} />
           <Route path="/settings/dialogflow" element={<DialogflowSettingsPage />} />
+          <Route path="/settings/webhooks" element={<WebhookSubscriptionsPage />} />
 
           <Route
             path="/"
