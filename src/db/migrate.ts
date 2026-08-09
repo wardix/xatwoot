@@ -475,6 +475,26 @@ async function migrate() {
   await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_voice_call_logs_call_sid ON voice_call_logs(call_sid)`);
   console.log("✅ voice_call_logs table ready");
 
+  // VS-COPILOT-001: ai_tools table
+  await db.unsafe(`
+    CREATE TABLE IF NOT EXISTS ai_tools (
+      id BIGSERIAL PRIMARY KEY,
+      account_id BIGINT REFERENCES accounts(id) ON DELETE CASCADE,
+      name VARCHAR(255) NOT NULL,
+      description TEXT NOT NULL,
+      endpoint_url TEXT NOT NULL,
+      method VARCHAR(10) DEFAULT 'POST' CHECK (method IN ('GET', 'POST', 'PUT', 'PATCH', 'DELETE')),
+      headers JSONB DEFAULT '{}',
+      parameters_schema JSONB NOT NULL DEFAULT '{}',
+      enabled BOOLEAN DEFAULT true,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW(),
+      UNIQUE(account_id, name)
+    )
+  `);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_ai_tools_account ON ai_tools(account_id)`);
+  console.log("✅ ai_tools table ready");
+
   console.log("✅ All migrations completed");
   await db.end?.();
 }

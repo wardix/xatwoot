@@ -32,6 +32,7 @@ import TeamsSettingsPage from "./pages/TeamsSettingsPage.tsx";
 import DialogflowSettingsPage from "./pages/DialogflowSettingsPage.tsx";
 import WebhookSubscriptionsPage from "./pages/WebhookSubscriptionsPage.tsx";
 import ReportsAnalyticsPage from "./pages/ReportsAnalyticsPage.tsx";
+import AICopilotToolsPage from "./pages/AICopilotToolsPage.tsx";
 
 export function App() {
   return (
@@ -45,6 +46,7 @@ export function App() {
           <Route path="/settings/dialogflow" element={<DialogflowSettingsPage />} />
           <Route path="/settings/webhooks" element={<WebhookSubscriptionsPage />} />
           <Route path="/reports" element={<ReportsAnalyticsPage />} />
+          <Route path="/settings/ai-copilot" element={<AICopilotToolsPage />} />
 
           <Route
             path="/"
