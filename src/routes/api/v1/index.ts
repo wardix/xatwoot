@@ -25,6 +25,7 @@ import { trackingRoutes, crmTrackingRoutes } from "./tracking.ts";
 import { slaRoutes } from "./sla.ts";
 import { helpCenterRoutes } from "./helpCenter.ts";
 import campaigns from "./campaigns.ts";
+import { voiceRoutes } from "./voice.ts";
 import { auditLoggerMiddleware } from "@/middleware/auditLogger.ts";
 
 const v1Routes = new Hono();
@@ -60,5 +61,6 @@ v1Routes.route("/tracking", crmTrackingRoutes);
 v1Routes.route("/sla", slaRoutes);
 v1Routes.route("/helpcenter", helpCenterRoutes);
 v1Routes.route("/campaigns", campaigns);
+v1Routes.route("/voice", voiceRoutes);
 
 export { v1Routes };
