@@ -408,6 +408,33 @@ async function migrate() {
   await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_conversations_team ON conversations(team_id)`);
   console.log("✅ conversations.team_id column ready");
 
+  // VS-AI-003: extend messages with content_type and content_attributes
+  await db.unsafe(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS content_type VARCHAR(20) DEFAULT 'text' CHECK (content_type IN ('text', 'buttons', 'cards', 'input_select', 'form'))`);
+  await db.unsafe(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS content_attributes JSONB DEFAULT '{}'`);
+  console.log("✅ messages content_type/content_attributes columns ready");
+
+  // VS-AI-003: dialogflow_configs table
+  await db.unsafe(`
+    CREATE TABLE IF NOT EXISTS dialogflow_configs (
+      id BIGSERIAL PRIMARY KEY,
+      account_id BIGINT REFERENCES accounts(id) ON DELETE CASCADE,
+      inbox_id BIGINT REFERENCES inboxes(id) ON DELETE CASCADE,
+      project_id VARCHAR(255) NOT NULL,
+      credentials JSONB NOT NULL,
+      enabled BOOLEAN DEFAULT true,
+      agent_type VARCHAR(10) DEFAULT 'es' CHECK (agent_type IN ('es', 'cx')),
+      cx_location VARCHAR(100),
+      cx_agent_id VARCHAR(255),
+      handoff_intent VARCHAR(255) DEFAULT 'handoff',
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW(),
+      UNIQUE(account_id, inbox_id)
+    )
+  `);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_dialogflow_configs_account ON dialogflow_configs(account_id)`);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_dialogflow_configs_inbox ON dialogflow_configs(inbox_id)`);
+  console.log("✅ dialogflow_configs table ready");
+
   console.log("✅ All migrations completed");
   await db.end?.();
 }
