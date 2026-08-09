@@ -403,6 +403,11 @@ async function migrate() {
   await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_campaign_audiences_status ON campaign_audiences(status)`);
   console.log("✅ campaign_audiences table ready");
 
+  // VS-CORE-004: add team_id to conversations for team-based routing
+  await db.unsafe(`ALTER TABLE conversations ADD COLUMN IF NOT EXISTS team_id BIGINT REFERENCES teams(id) ON DELETE SET NULL`);
+  await db.unsafe(`CREATE INDEX IF NOT EXISTS idx_conversations_team ON conversations(team_id)`);
+  console.log("✅ conversations.team_id column ready");
+
   console.log("✅ All migrations completed");
   await db.end?.();
 }

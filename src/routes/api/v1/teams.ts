@@ -9,6 +9,11 @@ import {
   listTeamsByAccount,
   addTeamMember,
   listTeamMembers,
+  updateTeam,
+  deleteTeam,
+  removeTeamMember,
+  assignConversationToTeam,
+  listConversationsByTeam,
 } from "@/db/queries/teamQueries.ts";
 import { authMiddleware } from "@/middleware/auth.ts";
 import type { User } from "@/db/queries/userQueries.ts";
@@ -128,6 +133,84 @@ teamRoutes.put("/:id/auto-assign", async (c) => {
   const { toggleTeamAutoAssign } = await import("@/db/queries/assignmentQueries.ts");
   const result = await toggleTeamAutoAssign(teamId, accountId, allowAutoAssign);
   return c.json(result, 200);
+});
+
+// PATCH /api/v1/teams/:id — update team settings
+teamRoutes.patch("/:id", async (c) => {
+  const accountId = c.get("accountId");
+  const teamId = Number(c.req.param("id"));
+  if (isNaN(teamId)) return c.json({ error: "Not Found", message: "Team not found" }, 404);
+
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: "Invalid JSON body" }, 400); }
+
+  const team = await updateTeam(teamId, accountId, {
+    name: body.name,
+    description: body.description,
+    allow_auto_assign: body.allow_auto_assign,
+  });
+  if (!team) return c.json({ error: "Not Found", message: "Team not found" }, 404);
+  return c.json(team);
+});
+
+// DELETE /api/v1/teams/:id — delete a team
+teamRoutes.delete("/:id", async (c) => {
+  const accountId = c.get("accountId");
+  const teamId = Number(c.req.param("id"));
+  if (isNaN(teamId)) return c.json({ error: "Not Found", message: "Team not found" }, 404);
+
+  const deleted = await deleteTeam(teamId, accountId);
+  if (!deleted) return c.json({ error: "Not Found", message: "Team not found" }, 404);
+  return c.json({ success: true });
+});
+
+// DELETE /api/v1/teams/:id/memberships/:user_id — remove member from team
+teamRoutes.delete("/:id/memberships/:user_id", async (c) => {
+  const accountId = c.get("accountId");
+  const teamId = Number(c.req.param("id"));
+  const userId = Number(c.req.param("user_id"));
+  if (isNaN(teamId) || isNaN(userId)) return c.json({ error: "Invalid parameters" }, 400);
+
+  const removed = await removeTeamMember(teamId, userId, accountId);
+  if (!removed) return c.json({ error: "Member not found" }, 404);
+  return c.json({ success: true });
+});
+
+// GET /api/v1/teams/:id/conversations — list conversations assigned to team
+teamRoutes.get("/:id/conversations", async (c) => {
+  const accountId = c.get("accountId");
+  const teamId = Number(c.req.param("id"));
+  if (isNaN(teamId)) return c.json({ error: "Not Found", message: "Team not found" }, 404);
+
+  const team = await findTeamById(teamId, accountId);
+  if (!team) return c.json({ error: "Not Found", message: "Team not found" }, 404);
+
+  const limit = Number(c.req.query("limit") ?? 20);
+  const offset = Number(c.req.query("offset") ?? 0);
+  const { data, total } = await listConversationsByTeam(teamId, accountId, limit, offset);
+  return c.json({ data, meta: { total, limit, offset } });
+});
+
+// POST /api/v1/teams/:id/conversations/:conversation_id/assign — assign conversation to team
+teamRoutes.post("/:id/conversations/:conversation_id/assign", async (c) => {
+  const accountId = c.get("accountId");
+  const teamId = Number(c.req.param("id"));
+  const conversationId = Number(c.req.param("conversation_id"));
+  if (isNaN(teamId) || isNaN(conversationId)) return c.json({ error: "Invalid parameters" }, 400);
+
+  const team = await findTeamById(teamId, accountId);
+  if (!team) return c.json({ error: "Not Found", message: "Team not found" }, 404);
+
+  const assigned = await assignConversationToTeam(conversationId, teamId, accountId);
+  if (!assigned) return c.json({ error: "Conversation not found" }, 404);
+
+  // Optionally auto-assign to a team member via round-robin
+  if (team.allow_auto_assign) {
+    const { autoAssignConversation } = await import("@/db/queries/assignmentQueries.ts");
+    await autoAssignConversation(conversationId, accountId, teamId);
+  }
+
+  return c.json({ success: true, team_id: teamId, conversation_id: conversationId });
 });
 
 export { teamRoutes };
